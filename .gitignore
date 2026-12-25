@@ -1,0 +1,4 @@
+# Sources, tools and objects: several GB, made again by build.py
+/work/
+__pycache__/
+.DS_Store
