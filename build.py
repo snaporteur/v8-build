@@ -4,7 +4,7 @@
     python3 build.py            everything: sources, tools, build, archive
     python3 build.py --clean    the same, then removes work/ (several GB)
 
-It runs on macOS, Linux and Windows, for the computer it runs on. It needs Python 3.11, git and ninja, with Xcode on
+It runs on macOS, Linux and Windows, for the computer it runs on. It needs Python 3.12, git and ninja, with Xcode on
 macOS, or Visual Studio on Windows. depot_tools is not needed: only the few repositories that V8 reads are taken, at
 the revisions that its own DEPS file gives. The compiler and gn are those of Chromium, checked by their SHA256 for the
 first, asked by their revision for the second.
