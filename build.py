@@ -15,6 +15,7 @@ import hashlib
 import io
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,8 @@ ROOT = Path(__file__).resolve().parent
 WORK = ROOT / "work"
 V8 = WORK / "v8"
 OUT = V8 / "out" / "release"
+# Windows only: the same V8, for the programs built in debug, whose C++ library is another one.
+OUT_DEBUG_CRT = V8 / "out" / "release-debug-crt"
 
 # What V8 reads from other repositories, by its path in DEPS.
 REPOSITORIES = [
@@ -53,6 +56,8 @@ REPOSITORIES = [
     "third_party/zlib",
     "tools/clang",
 ]
+if platform.system() == "Windows":
+    REPOSITORIES += ["third_party/nasm", "tools/win"]
 
 # The options of the build. README.md says why.
 OPTIONS = {
@@ -131,7 +136,58 @@ def fetch_sources():
         list(pool.map(fetch_one, REPOSITORIES))
     # What gclient would write.
     (V8 / "build" / "config" / "gclient_args.gni").write_text("checkout_src_internal = false\n")
+    # Read on Windows only, for the date written in the programs.
+    time = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=V8, check=True, capture_output=True, text=True)
+    (V8 / "build" / "util" / "LASTCHANGE.committime").write_text(time.stdout.strip())
     return deps
+
+
+def replace(file, pattern, new, times=1):
+    text, count = re.subn(pattern, new, file.read_text(encoding="utf-8"))
+    if count != times:
+        sys.exit(f"{file}: {pattern} is there {count} times, and not {times}")
+    file.write_text(text, encoding="utf-8")
+
+
+def adapt_to_windows():
+    """Changes the files of `build` that only suit the computers of Google."""
+    run(["git", "-c", "core.autocrlf=false", "checkout", "-q", "--", "vs_toolchain.py",
+         "toolchain/win/setup_toolchain.py", "config/win/BUILD.gn"], V8 / "build")
+    run(["git", "-c", "core.autocrlf=false", "checkout", "-q", "--", "src/partition_alloc/partition_tls.h"],
+        V8 / "third_party" / "partition_alloc")
+    use_installed_sdk()
+    use_dynamic_crt()
+
+
+def use_dynamic_crt():
+    """The C and C++ libraries of Microsoft as DLLs, as CMake does by default: MSVC links no mix of both."""
+    file = V8 / "build" / "config" / "win" / "BUILD.gn"
+    replace(file, r"(?m)^declare_args\(\) \{$", "declare_args() {\n  # Their debug version.\n  age_debug_crt = false\n")
+    replace(file, r'cflags = \[ "/MT" \]',
+            'if (age_debug_crt) {\n      cflags = [ "/MDd", "/clang:-fconstexpr-steps=16777216" ]\n    } else {\n'
+            '      cflags = [ "/MD" ]\n    }', times=2)
+    # The containers of the debug version are larger, and take more steps when they run in the compiler.
+    replace(V8 / "third_party" / "partition_alloc" / "src" / "partition_alloc" / "partition_tls.h", r"(?m)^    1392 \+ ",
+            "#ifdef _DEBUG\n    8 +\n#endif\n    1392 + ")
+
+
+def use_installed_sdk():
+    """V8 asks for the one version of the Windows SDK that Google has. The newest one of this computer replaces it."""
+    kits = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits" / "10" / "Include"
+    versions = [path.parent.name for path in kits.glob("10.*/um")]
+    if not versions:
+        sys.exit(f"There is no Windows SDK in {kits}")
+    newest = max(versions, key=lambda version: [int(part) for part in version.split(".")])
+    print("Windows SDK", newest, flush=True)
+    for name in ("vs_toolchain.py", "toolchain/win/setup_toolchain.py"):
+        replace(V8 / "build" / name, r"(?m)^SDK_VERSION = '.*'$", f"SDK_VERSION = '{newest}'")
+    # The newest Windows that this SDK knows: an unknown name counts as 0, and hides most of its functions.
+    names = re.findall(r"#define (NTDDI_WIN1\w+)\s+(0x\w+)",
+                       (kits / newest / "shared" / "sdkddkver.h").read_text(encoding="utf-8", errors="replace"))
+    replace(V8 / "build" / "config" / "win" / "BUILD.gn", r'"NTDDI_VERSION=\w+"',
+            f'"NTDDI_VERSION={max(names, key=lambda name: int(name[1], 16))[0]}"')
+    # The debugging tools of the SDK are not always installed. The programs of the build use the dbghelp.dll of Windows.
+    replace(V8 / "build" / "vs_toolchain.py", r"\('dbghelp.dll', (False|True)\)", "('dbghelp.dll', True)")
 
 
 def fetch_clang(deps, system, processor):
@@ -167,16 +223,16 @@ def fetch_gn(deps, system, processor):
     return program
 
 
-def configure(gn, system, processor):
-    OUT.mkdir(parents=True, exist_ok=True)
-    options = {**OPTIONS, "target_cpu": f'"{processor}"', "v8_target_cpu": f'"{processor}"'}
-    (OUT / "args.gn").write_text("".join(f"{name} = {value}\n" for name, value in options.items()))
-    run([gn, "gen", OUT, f"--script-executable={sys.executable}"], V8)
+def configure(gn, processor, out, **changes):
+    out.mkdir(parents=True, exist_ok=True)
+    options = {**OPTIONS, "target_cpu": f'"{processor}"', "v8_target_cpu": f'"{processor}"', **changes}
+    (out / "args.gn").write_text("".join(f"{name} = {value}\n" for name, value in options.items()))
+    run([gn, "gen", out, f"--script-executable={sys.executable}"], V8)
 
 
-def build():
+def build(out):
     # -k 0: every error in one go, since the build is long.
-    run(["ninja", "-k", "0", "-C", OUT, "v8_monolith"], V8)
+    run(["ninja", "-k", "0", "-C", out, "v8_monolith"], V8)
 
 
 def header_definitions(gn):
@@ -193,11 +249,18 @@ def pack(gn, system, processor):
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(V8 / "include", folder / "include",
                     ignore=lambda _, names: [name for name in names if name in ("DEPS", "OWNERS", "DIR_METADATA")])
+    if system == "windows":
+        # MSVC needs the whole CFunction for the std::span of it that this header has.
+        replace(folder / "include" / "v8-template.h", r'(?m)^#include "v8-data.h".*$',
+                '#include "v8-data.h"\n#include "v8-fast-api-calls.h"')
     # V8 stops at the start when they are not those of the library.
     (folder / "definitions.txt").write_text(header_definitions(gn))
     (folder / "lib").mkdir()
     library = "v8_monolith.lib" if system == "windows" else "libv8_monolith.a"
     shutil.copy(OUT / "obj" / library, folder / "lib" / library)
+    if system == "windows":
+        (folder / "lib" / "debug").mkdir()
+        shutil.copy(OUT_DEBUG_CRT / "obj" / library, folder / "lib" / "debug" / library)
     shutil.copy(OUT / "args.gn", folder / "args.gn")
     (folder / "VERSION").write_text(VERSION + "\n")
     copy_licenses(folder / "licenses")
@@ -231,12 +294,18 @@ def main():
     # Windows: the Visual Studio of this computer, and not the one of Google.
     os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
     deps = fetch_sources()
+    if system == "windows":
+        adapt_to_windows()
     fetch_clang(deps, system, processor)
     gn = fetch_gn(deps, system, processor)
-    configure(gn, system, processor)
+    configure(gn, processor, OUT)
+    if system == "windows":
+        configure(gn, processor, OUT_DEBUG_CRT, age_debug_crt="true")
     if arguments.configure_only:
         return
-    build()
+    build(OUT)
+    if system == "windows":
+        build(OUT_DEBUG_CRT)
     pack(gn, system, processor)
     if arguments.clean:
         shutil.rmtree(WORK)

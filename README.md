@@ -9,7 +9,7 @@ build, so it is built once here for each system, and the engine only links the r
 |---|---|
 | macOS, Apple Silicon | `prebuilt/macos-arm64.tar.xz` |
 | Linux, x64 | Not built yet |
-| Windows, x64 | Not built yet |
+| Windows, x64 | `prebuilt/windows-x64.tar.xz` |
 
 ## Using it
 
@@ -20,6 +20,9 @@ target_link_libraries(MyGame PRIVATE v8)
 
 The archive is checked with its SHA256, then unpacked in the build folder. It holds `include/`, `lib/`, `licenses/`,
 `definitions.txt`, what the headers need to be told, and `args.gn`, the options that it was built with.
+
+The one of Windows holds V8 twice, in `lib/` and `lib/debug/`: MSVC does not link a program built in debug with a library
+that uses the release version of its C++ library. Both are the same optimized V8. CMake takes the right one.
 
 ## Building it
 
@@ -39,7 +42,7 @@ work/test/V8Check
 | Linux | The headers of the C++ library of the system (`g++`) |
 | Windows | Visual Studio 2022 with C++ and the Windows SDK, and its "x64 Native Tools" prompt |
 
-`build.py` takes V8 and the 17 repositories that it reads, without their history, at the revisions that V8 gives. It
+`build.py` takes V8 and the 17 repositories that it reads (19 on Windows), without their history, at the revisions that V8 gives. It
 puts everything in `work/`, which is never in Git and can be removed. `--clean` does it.
 
 Then commit the archive with its `.sha256`, and the table above.
@@ -58,6 +61,18 @@ They are in `OPTIONS`, in `build.py`.
 | `v8_enable_i18n_support=false` | No ICU, which is large. The scripts have no `Intl` |
 | `v8_enable_temporal_support`, `enable_rust`: `false` | No Rust. The scripts have no `Temporal` |
 | `v8_enable_webassembly=false` | The scripts are TypeScript |
+
+## What it changes on Windows
+
+`build.py` changes a few files of V8 before the build, and stops if they are not as it knows them:
+
+| Change | Why |
+|---|---|
+| The newest Windows SDK installed, and the newest Windows that it knows | V8 asks for the exact SDK of Google, 10.0.28000. Built with 10.0.26100 |
+| `dbghelp.dll` of the debugging tools is optional | They are not always installed, and the one of Windows is enough |
+| `/MD` and `/MDd` instead of `/MT` | CMake builds programs with the DLLs of the C++ library |
+| A larger `kThreadCacheStorageSize`, more `constexpr` steps | Only for `/MDd`, whose containers are larger and slower |
+| `v8-template.h` includes `v8-fast-api-calls.h`, in the archive | MSVC needs the whole `CFunction` for a `std::span` of it |
 
 ## Another version
 

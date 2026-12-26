@@ -47,6 +47,10 @@ set_target_properties(v8 PROPERTIES
     INTERFACE_COMPILE_FEATURES cxx_std_20
 )
 target_link_libraries(v8 INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    # The same V8, with the debug version of the C++ library: MSVC links no mix of both.
+    set_target_properties(v8 PROPERTIES IMPORTED_LOCATION_DEBUG "${folder}/lib/debug/v8_monolith.lib")
+endif()
 if(APPLE)
     # The time zone of the computer.
     target_link_libraries(v8 INTERFACE "-framework CoreFoundation")
