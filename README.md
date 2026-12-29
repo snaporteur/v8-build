@@ -8,7 +8,7 @@ build, so it is built once here for each system, and the engine only links the r
 | System | Archive |
 |---|---|
 | macOS, Apple Silicon | `prebuilt/macos-arm64.tar.xz` |
-| Linux, x64 | Not built yet |
+| Linux, x64 | `prebuilt/linux-x64.tar.xz` |
 | Windows, x64 | `prebuilt/windows-x64.tar.xz` |
 
 ## Using it
@@ -73,6 +73,17 @@ They are in `OPTIONS`, in `build.py`.
 | `/MD` and `/MDd` instead of `/MT` | CMake builds programs with the DLLs of the C++ library |
 | A larger `kThreadCacheStorageSize`, more `constexpr` steps | Only for `/MDd`, whose containers are larger and slower |
 | `v8-template.h` includes `v8-fast-api-calls.h`, in the archive | MSVC needs the whole `CFunction` for a `std::span` of it |
+
+## What it changes on Linux
+
+`build.py` changes a few files of V8 before the build, and stops if they are not as it knows them:
+
+| Change | Why |
+|---|---|
+| `size_t` becomes `std::size_t` in one header of PartitionAlloc | GCC 16 does not put `size_t` in the global namespace |
+| `use_lld=false`, so no CREL objects | Chromium's lld writes CREL relocations, which the linker of the system (GNU ld) cannot read |
+| Regular archives, not thin ones, unless lld is used | The tools of the build are linked with GNU ld, which needs the index of an archive |
+| `v8_monolithic_for_shared_library=true` | The engine is a shared library: without it, V8 uses a thread-local variable that a shared library cannot link |
 
 ## Another version
 

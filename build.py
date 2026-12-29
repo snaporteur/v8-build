@@ -159,6 +159,21 @@ def adapt_to_windows():
     use_dynamic_crt()
 
 
+def adapt_to_linux():
+    """GCC 16 does not put size_t in the global namespace: the header of Google asks for it without std::."""
+    folder = V8 / "third_party" / "partition_alloc"
+    run(["git", "-c", "core.autocrlf=false", "checkout", "-q", "--", "src/partition_alloc/internal_allocator_forward.h"],
+        folder)
+    replace(folder / "src" / "partition_alloc" / "internal_allocator_forward.h", r"operator new\(size_t count",
+            "operator new(std::size_t count", times=2)
+    # Thin archives (without index) are for lld only: GNU ld cannot find their symbols, and the tools of the build
+    # would not link. Without lld, the archives are regular.
+    run(["git", "-c", "core.autocrlf=false", "checkout", "-q", "--", "config/compiler/BUILD.gn"], V8 / "build")
+    replace(V8 / "build" / "config" / "compiler" / "BUILD.gn",
+            r"\} else if \(\(is_posix && \(!is_apple \|\| \(use_lld \|\| use_mold\)\)\) \|\| is_fuchsia\) \{",
+            "} else if ((is_posix && is_apple && (use_lld || use_mold)) || (is_posix && use_lld) || is_fuchsia) {")
+
+
 def use_dynamic_crt():
     """The C and C++ libraries of Microsoft as DLLs, as CMake does by default: MSVC links no mix of both."""
     file = V8 / "build" / "config" / "win" / "BUILD.gn"
@@ -296,9 +311,14 @@ def main():
     deps = fetch_sources()
     if system == "windows":
         adapt_to_windows()
+    if system == "linux":
+        adapt_to_linux()
     fetch_clang(deps, system, processor)
     gn = fetch_gn(deps, system, processor)
-    configure(gn, processor, OUT)
+    # On Linux, Chromium's lld turns on the CREL format of the objects, which the linker of the system (GNU ld) cannot read.
+    # The engine is a shared library: V8 must then reach its thread-local variables through a call, or the link fails.
+    linux_changes = {"use_lld": "false", "v8_monolithic_for_shared_library": "true"} if system == "linux" else {}
+    configure(gn, processor, OUT, **linux_changes)
     if system == "windows":
         configure(gn, processor, OUT_DEBUG_CRT, age_debug_crt="true")
     if arguments.configure_only:
