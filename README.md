@@ -79,4 +79,8 @@ They are in `OPTIONS`, in `build.py`.
 Change `VERSION` and `REVISION` in `build.py`, from <https://chromiumdash.appspot.com/releases>, then build on the three
 systems. Each version adds its archives to the history of this repository, so only do it for a reason.
 
-V8 has the BSD-3-Clause license. Those of the parts it holds are in `licenses/`, in each archive.
+## License
+
+The build system is in the public domain, under CC0 1.0 (see `LICENSE`): `build.py`, `V8.cmake`, `test/` and this README.
+
+The archives in `prebuilt/` are V8, which has the BSD-3-Clause license. The licenses of the parts it holds are in `licenses/`, in each archive.
