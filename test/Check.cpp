@@ -112,14 +112,14 @@ void checkAll(v8::Isolate* isolate, CountingAllocator& allocator)
         run(isolate, server, "block[7] *= 2");
         check("C++ and the script share a block of memory", block[7] == 3.0f && allocator.count > 0);
 
-        // An endless loop, cut from another thread.
+        // An endless loop, cut from another thread. It runs long enough for the optimizing compiler to take it.
         std::atomic<bool> stopped = false;
         std::thread guard([&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
             isolate->TerminateExecution();
             stopped = true;
         });
-        const std::string ended = run(isolate, server, "while (true) {}");
+        const std::string ended = run(isolate, server, "(() => { while (true) {} })()");
         guard.join();
         isolate->CancelTerminateExecution();
         check("an endless loop is cut", ended == "terminated" && stopped);

@@ -33,6 +33,7 @@ python3 build.py
 cmake -S test -B work/test -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build work/test
 work/test/V8Check
+work/test/V8CheckInside
 ```
 
 | System | What is needed |
@@ -84,6 +85,12 @@ They are in `OPTIONS`, in `build.py`.
 | `use_lld=false`, so no CREL objects | Chromium's lld writes CREL relocations, which the linker of the system (GNU ld) cannot read |
 | Regular archives, not thin ones, unless lld is used | The tools of the build are linked with GNU ld, which needs the index of an archive |
 | `v8_monolithic_for_shared_library=true` | The engine is a shared library: without it, V8 uses a thread-local variable that a shared library cannot link |
+
+`V8.cmake` also hides the symbols of V8 in the library that holds it (`--exclude-libs`). Otherwise its calls go through the
+PLT, whose lazy binding loses registers, and the optimizing compiler of V8 crashes. `V8CheckInside` checks it.
+
+V8 also locks its tables with a key of the processor (PKU), when it has one. Only the threads made after V8 starts can read
+them: a program that runs scripts in older threads must set the flag `--no-memory-protection-keys` before V8 starts.
 
 ## Another version
 

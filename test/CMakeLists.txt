@@ -9,3 +9,8 @@ target_link_libraries(V8Check PRIVATE v8)
 # As the engine uses it: V8 inside a dynamic library.
 add_library(V8Inside SHARED Check.cpp)
 target_link_libraries(V8Inside PRIVATE v8)
+target_compile_definitions(V8Inside PRIVATE main=checkV8)
+set_target_properties(V8Inside PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+# The same checks, run from there.
+add_executable(V8CheckInside Inside.cpp)
+target_link_libraries(V8CheckInside PRIVATE V8Inside)

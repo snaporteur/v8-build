@@ -57,4 +57,8 @@ if(APPLE)
 elseif(WIN32)
     target_compile_options(v8 INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
     target_link_libraries(v8 INTERFACE dbghelp winmm ws2_32 userenv ntdll synchronization advapi32)
+elseif(UNIX)
+    # In a shared library, the calls inside V8 would go through the PLT, whose lazy binding loses registers that V8 keeps
+    # over some calls (preserve_most): its optimizing compiler crashes. Hidden symbols are called directly.
+    target_link_options(v8 INTERFACE "LINKER:--exclude-libs,libv8_monolith.a")
 endif()
